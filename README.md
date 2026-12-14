@@ -1,4 +1,4 @@
-# XSA — Xbox Save Archive（通用存档编辑内核）
+# XSE — Xbox Save editor（通用存档编辑内核）
 
 面向 Xbox / Game Pass 存档，但**编辑逻辑以 PC 存档体系为准**的通用存档编辑器。M1 阶段先做"通用格式层"：JSON / XML / INI / 文本 / SQLite + 分层解包 + 安全写回。
 
