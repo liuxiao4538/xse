@@ -43,6 +43,10 @@ def load_spec(path: str) -> Spec:
         d = json.load(f)
     if not isinstance(d, dict) or "adapter" not in d:
         raise SpecError("spec must be an object with 'adapter'")
+    # 二进制 spec 不需要 path 型 fields，单独走 BinarySpec
+    if d["adapter"] == "binary_spec":
+        return Spec(id=d.get("id", os.path.basename(path)), adapter="binary_spec",
+                    fields=[], raw=d)
     fields = []
     for fspec in d.get("fields", []):
         fields.append(FieldSpec(

@@ -1,0 +1,44 @@
+{
+  "id": "nier_automata",
+  "game": "NieR:Automata",
+  "adapter": "binary_spec",
+  "note": "跨平台二进制存档定义。PC偏移为主，Xbox按平台shift换算。字段来自真实样本校准(-8映射)。",
+  "platforms": {
+    "pc_steam": {
+      "label": "PC / Steam",
+      "size": 235980,
+      "magic": "54590209",
+      "magic_offset": "0xC",
+      "shift": 0
+    },
+    "xbox": {
+      "label": "Xbox / Game Pass",
+      "size": 235892,
+      "magic": "54590209",
+      "magic_offset": "0x4",
+      "shift": -8
+    }
+  },
+  "fields": [
+    {"path": "player.name", "type": "u16str", "offset": "0x34", "max_bytes": "0x50", "label": "玩家名"},
+    {"path": "player.time_seconds", "type": "u32", "offset": "0x24", "min": 0, "max": 4294967295, "label": "游戏时间(秒)"},
+    {"path": "player.gold", "type": "u32", "offset": "0x3056C", "min": 0, "max": 4294967295, "label": "金钱"},
+    {"path": "player.exp", "type": "u32", "offset": "0x3871C", "min": 0, "max": 4294967295, "label": "经验(等级由此推算)"}
+  ],
+  "regions": [
+    {"path": "inventory.weapons", "type": "bytes", "offset": "0x31D6C", "length": "0x30F", "label": "武器区", "readonly": true, "note": "783字节,三槽非零位置一致=269,数值差异大;只读预览,待专项校准"}
+  ],
+  "blacklist": [
+    {"path": "chapter", "pc_offset": "0x2C", "xb_offset": "0x24", "reason": "Xbox槽1读出0xFFFFFFFF无效值,不可靠锚点,校准时剔除"}
+  ],
+  "checksum": {
+    "status": "unverified",
+    "algorithm": null,
+    "note": "尼尔头部含SteamID/XUID绑定与三槽共用特征码,算法尚未逆向。写回时直通不做重算——需实机验证是否拒载。"
+  },
+  "write": {
+    "require_same_length": true,
+    "atomic": true,
+    "backup": true
+  }
+}

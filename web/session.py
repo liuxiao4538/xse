@@ -5,13 +5,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import uuid
 from dataclasses import dataclass, field
 
 from core import detect as detect_mod, unpack as unpack_mod
-from core import write as write_mod
+from core import write as write_mod, checksum as checksum_mod
+from core import spec as spec_mod
 from formats import Document
+from formats.binary_spec import (BinarySpec, BinaryDoc, parse_binary,
+                                 serialize_binary)
 from formats.json_xml_ini import (parse_json, set_json, serialize_json,
                                   parse_ini, set_ini, serialize_ini,
                                   parse_text, set_text, serialize_text,
@@ -32,9 +36,32 @@ class Session:
     sha256_before: str
     layers: list[str] = field(default_factory=list)
     encoding: str = "utf-8"
+    bspec: BinarySpec | None = None
+    checksum_status: str = "n/a"
 
 
 _SESSIONS: dict[str, Session] = {}
+
+
+def _games_dir() -> str:
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games")
+
+
+def _try_binary_spec(raw: bytes) -> tuple[BinarySpec, str] | None:
+    """C 方案快路径：遍历 games/*/spec.json，签名命中即用预置偏移。"""
+    for d in sorted(os.listdir(_games_dir())) if os.path.isdir(_games_dir()) else []:
+        sp = os.path.join(_games_dir(), d, "spec.json")
+        if not os.path.isfile(sp):
+            continue
+        try:
+            with open(sp, "r", encoding="utf-8") as f:
+                bspec = BinarySpec.from_dict(json.load(f))
+            plat = bspec.match(raw)
+            if plat:
+                return bspec, plat
+        except Exception:
+            continue
+    return None
 
 
 def open_file(path: str) -> Session:
@@ -43,6 +70,20 @@ def open_file(path: str) -> Session:
     # 一次性读入内存
     raw = write_mod.read_all(path)
     sha = hashlib.sha256(raw).hexdigest()
+
+    # 快路径：二进制 spec 签名命中
+    hit = _try_binary_spec(raw)
+    if hit:
+        bspec, plat = hit
+        doc = parse_binary(raw, bspec, plat)
+        sid = uuid.uuid4().hex[:12]
+        status = (bspec.checksum or {}).get("status", "unverified")
+        s = Session(sid=sid, path=os.path.abspath(path), doc=doc, fmt="binary_spec",
+                    sha256_before=sha, layers=[f"spec:{bspec.spec_id}", f"platform:{plat}"],
+                    encoding="utf-8", bspec=bspec, checksum_status=status)
+        _SESSIONS[sid] = s
+        return s
+
     det = detect_mod.detect_bytes(raw, os.path.splitext(path)[1].lower())
 
     candidates = unpack_mod.unpack(raw)
@@ -113,6 +154,10 @@ def apply(sid: str, changes: dict) -> dict:
 
 def _apply_changes(s: Session, changes: dict) -> None:
     fmt = s.fmt
+    if fmt == "binary_spec" and isinstance(s.doc, BinaryDoc):
+        for path, value in changes.items():
+            s.doc.set_value(path, value)
+        return
     if fmt == "json":
         set_json(s.doc, changes)
     elif fmt == "xml":
@@ -130,17 +175,42 @@ def _apply_changes(s: Session, changes: dict) -> None:
 def save(sid: str) -> dict:
     s = get(sid)
     new_data = _serialize(s)
-    result = write_mod.safe_write(s.path, new_data, slot=s.fmt)
+
+    # 校验和：已注册算法则重算，未注册(unverified)直通且明确告警
+    if isinstance(s.doc, BinaryDoc) and s.bspec:
+        gid = s.bspec.spec_id
+        if checksum_mod.has_hook(gid):
+            new_data = bytes(new_data)
+            buf = bytearray(new_data)
+            checksum_mod.reseal(gid, buf)
+            new_data = bytes(buf)
+        else:
+            # TODO: 尼尔校验和未逆向，此处仅告警，不猜测重算
+            pass
+
+    # 默认不定长（JSON/XML/SQLite 编辑后长度会变）；仅二进制 spec 明确要求时定长
+    same_len = bool(s.bspec and s.bspec.write.get("require_same_length"))
+    result = write_mod.safe_write(s.path, new_data, slot=s.fmt,
+                                  require_same_length=same_len)
     if result.ok:
         s.sha256_before = result.sha256_after
+        # 只对二进制 spec 报校验和状态；通用格式没有这个概念
+        chk_warn = None
+        if s.bspec:
+            if not checksum_mod.has_hook(s.bspec.spec_id):
+                chk_warn = "校验和未逆向，写回未重算；需实机验证是否拒载"
         return {"ok": True, "backup_dir": result.backup_dir,
-                "opid": result.opid, "sha256": result.sha256_after}
+                "opid": result.opid, "sha256": result.sha256_after,
+                "checksum_status": s.checksum_status,
+                "checksum_warning": chk_warn}
     return {"ok": False, "message": result.message,
             "rolled_back": result.rolled_back}
 
 
 def _serialize(s: Session) -> bytes:
     fmt = s.fmt
+    if fmt == "binary_spec" and isinstance(s.doc, BinaryDoc):
+        return serialize_binary(s.doc)
     if fmt == "json":
         return serialize_json(s.doc)
     if fmt == "xml":
