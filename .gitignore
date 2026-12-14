@@ -1,0 +1,29 @@
+# 凭证/令牌 —— 绝不入库
+*.token
+*.key
+.env
+.env.*
+ghp_*
+gho_*
+ghu_*
+ghs_*
+ghr_*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# 备份与存档样本（含个人信息）
+_backup/
+*.dat
+*.sav
+*.sav_*
+*.zip
+!tests/fixtures/*.json
+
+# 运行产物
+*.log
+.DS_Store

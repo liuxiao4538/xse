@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XSA · 通用存档编辑</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --line:#2a2f3a; --fg:#e6e8ee; --mut:#9aa3b2; --ok:#3ddc84; --err:#ff5c5c; --acc:#5b8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .tag { color:var(--mut); font-size:12px; }
+  main { max-width:980px; margin:24px auto; padding:0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:18px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input[type=text] { flex:1; min-width:260px; background:#0b0d11; border:1px solid var(--line); color:var(--fg); padding:10px 12px; border-radius:7px; font:inherit; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:7px; padding:10px 16px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--fg); }
+  button.danger { background:#7a2530; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .meta { color:var(--mut); font-size:12px; margin-top:10px; }
+  .toolbar { display:flex; gap:10px; align-items:center; margin-bottom:12px; }
+  .toolbar input { flex:1; background:#0b0d11; border:1px solid var(--line); color:var(--fg); padding:8px 12px; border-radius:7px; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; font-size:12px; }
+  td.path { color:var(--mut); font-family:ui-monospace,Consolas,monospace; font-size:12px; width:45%; word-break:break-all; }
+  td.val input { width:100%; background:#0b0d11; border:1px solid var(--line); color:var(--fg); padding:6px 8px; border-radius:5px; }
+  td.type { color:var(--mut); font-size:12px; width:70px; }
+  #msg { margin-top:12px; min-height:20px; font-size:13px; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>XSA</h1><span class="tag">通用存档编辑内核 · M1 通用格式层</span>
+</header>
+<main>
+  <section class="card">
+    <div class="row">
+      <input type="text" id="path" placeholder="输入存档文件完整路径，例如 C:\Users\me\save.json">
+      <button id="openBtn">打开</button>
+      <button class="ghost" id="shutdownBtn">关闭服务</button>
+    </div>
+    <div class="meta" id="openMeta">支持 JSON / XML / INI / 文本 / SQLite。打开文件前请先关闭游戏。</div>
+  </section>
+
+  <section class="card hidden" id="editCard">
+    <div class="toolbar">
+      <input type="text" id="filter" placeholder="筛选字段路径或名称…">
+      <button class="ghost" id="applyBtn">应用修改</button>
+      <button id="saveBtn">保存到文件</button>
+    </div>
+    <table>
+      <thead><tr><th>字段路径</th><th>值</th><th>类型</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="msg"></div>
+  </section>
+</main>
+
+<script>
+let sid = null;
+let fieldsCache = [];
+const $ = id => document.getElementById(id);
+const msg = (text, cls='') => { $('msg').textContent = text; $('msg').className = cls; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+$('openBtn').onclick = async () => {
+  msg('');
+  const r = await fetch('/api/open', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({path: $('path').value})}).then(x=>x.json());
+  if (!r.ok) { msg('打开失败：' + r.error, 'err'); return; }
+  sid = r.sid; fieldsCache = r.fields;
+  $('openMeta').textContent = `格式 ${r.fmt} · 解包层 ${r.layers.length ? r.layers.join(' → ') : '无'} · 共 ${r.fields.length} 个字段`;
+  $('editCard').classList.remove('hidden');
+  render('');
+};
+
+function render(filter) {
+  const f = filter.toLowerCase();
+  const rows = fieldsCache.filter(x => !f || x.path.toLowerCase().includes(f) || String(x.value).toLowerCase().includes(f));
+  $('rows').innerHTML = rows.map((x,i) => `
+    <tr>
+      <td class="path" title="${esc(x.path)}">${esc(x.label || x.path)}<br><small>${esc(x.path)}</small></td>
+      <td class="val"><input data-i="${fieldsCache.indexOf(x)}" value="${esc(x.value)}"></td>
+      <td class="type">${esc(x.type)}</td>
+    </tr>`).join('');
+}
+$('filter').oninput = e => render(e.target.value);
+
+$('applyBtn').onclick = async () => {
+  const changes = {};
+  document.querySelectorAll('#rows input').forEach(inp => {
+    const x = fieldsCache[+inp.dataset.i];
+    let v = inp.value;
+    if (x.type === 'int') v = parseInt(v,10);
+    else if (x.type === 'float') v = parseFloat(v);
+    else if (x.type === 'bool') v = (v === 'true' || v === '1');
+    changes[x.path] = v;
+  });
+  const r = await fetch('/api/apply/'+sid, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({changes})}).then(x=>x.json());
+  msg(r.ok ? `已应用 ${r.changed} 项修改（尚未写入文件）` : '应用失败：'+r.error, r.ok?'ok':'err');
+  if (r.ok) fetch('/api/fields/'+sid).then(x=>x.json()).then(d=>{ if(d.ok){ fieldsCache=d.fields; render($('filter').value);} });
+};
+
+$('saveBtn').onclick = async () => {
+  msg('保存中…');
+  const r = await fetch('/api/save/'+sid, {method:'POST'}).then(x=>x.json());
+  if (r.ok) msg(`已保存并回读校验通过 · 备份 ${r.backup_dir}`, 'ok');
+  else msg('保存失败，已自动回滚：'+r.message, 'err');
+};
+
+$('shutdownBtn').onclick = async () => {
+  if (!confirm('关闭服务？所有未保存修改将丢失，命令行窗口与浏览器占用将被解除。')) return;
+  await fetch('/api/shutdown', {method:'POST'});
+  document.body.innerHTML = '<main class="card"><h2>服务已关闭</h2><p>可以关闭浏览器窗口了。命令行窗口将自动退出。</p></main>';
+};
+</script>
+</body>
+</html>
